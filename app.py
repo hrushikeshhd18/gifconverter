@@ -10,15 +10,27 @@ from pathlib import Path
 
 import streamlit as st
 
+try:
+    import imageio_ffmpeg
+    _FFMPEG_BUNDLED = imageio_ffmpeg.get_ffmpeg_exe()
+except Exception:
+    _FFMPEG_BUNDLED = None
+
 # Target duration in seconds
 GIF_DURATION_SEC = 10
-# Max width to keep file size down
 MAX_WIDTH = 480
 GIF_FPS = 10
 
 
+def get_ffmpeg_path() -> str | None:
+    """Use bundled ffmpeg (Streamlit Cloud) or system ffmpeg (local)."""
+    if _FFMPEG_BUNDLED and Path(_FFMPEG_BUNDLED).exists():
+        return _FFMPEG_BUNDLED
+    return shutil.which("ffmpeg")
+
+
 def ffmpeg_available() -> bool:
-    return shutil.which("ffmpeg") is not None
+    return get_ffmpeg_path() is not None
 
 
 def convert_mp4_to_gif_ffmpeg(
@@ -36,13 +48,17 @@ def convert_mp4_to_gif_ffmpeg(
     - scale_filter: 'lanczos' (sharper) or 'bilinear' (faster encode).
     Returns output file size in MB.
     """
+    ffmpeg_exe = get_ffmpeg_path()
+    if not ffmpeg_exe:
+        raise RuntimeError("FFmpeg not found (no bundle and not on PATH).")
+
     scale = f"scale={max_width}:-1:flags={scale_filter}"
     fps_vf = f"fps={fps}"
 
     if fast_mode:
         # One-pass: fastest, decent quality/size
         cmd = [
-            "ffmpeg",
+            ffmpeg_exe,
             "-y",
             "-i", str(mp4_path),
             "-t", str(duration_sec),
@@ -56,14 +72,14 @@ def convert_mp4_to_gif_ffmpeg(
         palette_path = mp4_path.parent / "palette.png"
         try:
             subprocess.run([
-                "ffmpeg", "-y",
+                ffmpeg_exe, "-y",
                 "-i", str(mp4_path),
                 "-t", str(duration_sec),
                 "-vf", f"{fps_vf},{scale},palettegen=stats_mode=diff",
                 str(palette_path),
             ], check=True, capture_output=True)
             subprocess.run([
-                "ffmpeg", "-y",
+                ffmpeg_exe, "-y",
                 "-i", str(mp4_path),
                 "-i", str(palette_path),
                 "-t", str(duration_sec),
@@ -88,7 +104,10 @@ def main():
     st.caption("Upload an MP4 and tweak size, clarity, and more in the sidebar.")
 
     if not ffmpeg_available():
-        st.error("FFmpeg is not installed or not on PATH. Install it (e.g. `brew install ffmpeg`) and try again.")
+        st.error(
+            "FFmpeg is not available. On Streamlit Cloud we use the imageio-ffmpeg bundle; "
+            "if you run locally without FFmpeg installed, run: `pip install imageio-ffmpeg` or install FFmpeg (e.g. `brew install ffmpeg`)."
+        )
         return
 
     # Sidebar: output options
